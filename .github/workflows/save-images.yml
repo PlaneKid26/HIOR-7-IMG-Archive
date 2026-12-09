@@ -1,50 +1,34 @@
-name: Archive Hydra Images
-
-on:
-  schedule:
-    - cron: '*/5 * * * *'   # Runs every 5 minutes
-  workflow_dispatch:        # Lets you trigger a run manually anytime
-
-permissions:
-  contents: write
-
-jobs:
-  fetch-image:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
-
-      - name: Poll every 30 seconds for ~4.5 minutes
+ - name: Poll every 30 seconds for ~4.5 minutes
         run: |
-          mkdir -p images
-          OLD_HASH=$(cat last_hash.txt 2>/dev/null || echo "")
+          mkdir -p images_fast
+          OLD_HASH=$(cat last_hash_fast.txt 2>/dev/null || echo "")
+          HOST="https://amazonaws.com"
+          PATH_KEY="customer_assets/HIOR/EDU07/hydra_latest.jpg"
           BASE_URL="https://spacetango-customer-assets.s3.amazonaws.com/customer_assets/HIOR/EDU07/hydra_latest.jpg"
 
           for i in $(seq 1 9); do
             CACHE_BUSTER=$(date +%s%3N)
-            curl -fsSL "${BASE_URL}?r=${CACHE_BUSTER}" -o latest.jpg
+            curl -fsSL "${BASE_URL}?r=${CACHE_BUSTER}" -o latest_fast.jpg
 
-            if [ -s latest.jpg ]; then
-              NEW_HASH=$(sha256sum latest.jpg | awk '{print $1}')
+            if [ -s latest_fast.jpg ] && file latest_fast.jpg | grep -q "JPEG"; then
+              NEW_HASH=$(sha256sum latest_fast.jpg | awk '{print $1}')
 
               if [ "$NEW_HASH" != "$OLD_HASH" ]; then
                 TIMESTAMP=$(TZ="America/Detroit" date +"%Y-%m-%d_%H-%M-%S")
-                cp latest.jpg "images/hydra_${TIMESTAMP}.jpg"
-                echo "$NEW_HASH" > last_hash.txt
+                cp latest_fast.jpg "images_fast/hydra_${TIMESTAMP}.jpg"
+                echo "$NEW_HASH" > last_hash_fast.txt
                 OLD_HASH="$NEW_HASH"
-                echo "[$TIMESTAMP] Saved new image!"
+                echo "[$TIMESTAMP] Saved new fast image!"
               else
                 echo "Check $i: No change."
               fi
+            else
+              echo "Check $i: Downloaded file was not a valid JPEG."
             fi
 
-            rm -f latest.jpg
+            rm -f latest_fast.jpg
             sleep 30
           done
-
-      - name: Commit any new images to repo
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@https://github.com"
