@@ -1,0 +1,41 @@
+name: Archive Hydra Images
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'  # Runs every 10 minutes
+  workflow_dispatch:        # Lets you click "Run workflow" manually anytime
+
+permissions:
+  contents: write
+
+jobs:
+  fetch-image:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download and save if new
+        run: |
+          mkdir -p images
+          curl -s "https://amazonaws.com(date +%s)" -o latest.jpg
+          
+          NEW_HASH=$(sha256sum latest.jpg | awk '{print $1}')
+          OLD_HASH=$(cat last_hash.txt 2>/dev/null || echo "")
+          
+          if [ "$NEW_HASH" != "$OLD_HASH" ] && [ -s latest.jpg ]; then
+            TIMESTAMP=$(TZ="America/Detroit" date +"%Y-%m-%d_%H-%M-%S")
+            cp latest.jpg "images/hydra_${TIMESTAMP}.jpg"
+            echo "$NEW_HASH" > last_hash.txt
+            echo "Saved new image: hydra_${TIMESTAMP}.jpg"
+          else
+            echo "No new image."
+          fi
+          rm -f latest.jpg
+
+      - name: Commit new image to repo
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@https://github.com"
+          git add images/ last_hash.txt
+          git diff --staged --quiet || (git commit -m "Add new hydra image" && git push)
