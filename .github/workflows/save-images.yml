@@ -14,16 +14,17 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Poll every 30 seconds for ~4.5 minutes
         run: |
           mkdir -p images
           OLD_HASH=$(cat last_hash.txt 2>/dev/null || echo "")
+          BASE_URL="https://amazonaws.com"
 
-          # Loop 9 times at 30-second intervals (4 mins 30 secs total)
           for i in $(seq 1 9); do
-            curl -s "https://amazonaws.com(date +%s%3N)" -o latest.jpg
+            CACHE_BUSTER=$(date +%s%3N)
+            curl -fsSL "${BASE_URL}?r=${CACHE_BUSTER}" -o latest.jpg
 
             if [ -s latest.jpg ]; then
               NEW_HASH=$(sha256sum latest.jpg | awk '{print $1}')
