@@ -20,7 +20,7 @@ jobs:
         run: |
           mkdir -p images
           OLD_HASH=$(cat last_hash.txt 2>/dev/null || echo "")
-          BASE_URL="https://amazonaws.com"
+          BASE_URL="https://spacetango-customer-assets.s3.amazonaws.com/customer_assets/HIOR/EDU07/hydra_latest.jpg"
 
           for i in $(seq 1 9); do
             CACHE_BUSTER=$(date +%s%3N)
