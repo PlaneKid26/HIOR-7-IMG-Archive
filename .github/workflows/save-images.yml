@@ -51,7 +51,7 @@ jobs:
       - name: Commit new images to repo
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@https://github.com"
+          git config user.email "liam.t.sandel@gmail.com"
           git add images/ last_hash.txt
           if ! git diff --staged --quiet; then
             git commit -m "Add new hydra image(s)"
