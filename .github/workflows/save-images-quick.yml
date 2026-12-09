@@ -1,0 +1,56 @@
+name: Archive Hydra Images (Quick)
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fetch-image-quick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Download and save if new
+        run: |
+          mkdir -p images_quick
+          OLD_HASH=$(cat last_hash_quick.txt 2>/dev/null || echo "")
+          HOST="REPLACE_WITH_HOST"
+          PATH_KEY="customer_assets/HIOR/EDU07/hydra_latest.jpg"
+          BASE_URL="https://spacetango-customer-assets.s3.amazonaws.com/customer_assets/HIOR/EDU07/hydra_latest.jpg"
+          CACHE_BUSTER=$(date +%s%3N)
+
+          curl -fsSL "${BASE_URL}?r=${CACHE_BUSTER}" -o latest_quick.jpg
+
+          if [ -s latest_quick.jpg ] && file latest_quick.jpg | grep -q "JPEG"; then
+            NEW_HASH=$(sha256sum latest_quick.jpg | awk '{print $1}')
+
+            if [ "$NEW_HASH" != "$OLD_HASH" ]; then
+              TIMESTAMP=$(TZ="America/Detroit" date +"%Y-%m-%d_%H-%M-%S")
+              cp latest_quick.jpg "images_quick/hydra_${TIMESTAMP}.jpg"
+              echo "$NEW_HASH" > last_hash_quick.txt
+              echo "[$TIMESTAMP] Saved new quick image!"
+            else
+              echo "No new image."
+            fi
+          else
+            echo "Downloaded file was not a valid JPEG."
+          fi
+
+          rm -f latest_quick.jpg
+
+      - name: Commit new quick image to repo
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "liam.t.sandel@gmail.com"
+          git add images_quick/ last_hash_quick.txt
+          if ! git diff --staged --quiet; then
+            git commit -m "Add quick hydra image"
+            git pull --rebase origin main || true
+            git push
+          fi
