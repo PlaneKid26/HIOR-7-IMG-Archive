@@ -1,65 +1,147 @@
 <!doctype html>
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hydra experiment</title>
 <style>
-:root{color-scheme:light;--bg:#f3f5f8;--card:#fff;--ink:#14202e;--muted:#566579}
-@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f1621;--card:#18222f;--ink:#e6ecf3;--muted:#9aa9bc}}
-body{margin:0 auto;max-width:1100px;padding:24px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
-h1{margin:0}
+:root{color-scheme:light;--bg:#eef1ec;--panel:#fff;--ink:#18220f;--muted:#5b6752;--line:#d3dbcc;--accent:#47741a}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0c100a;--panel:#151b11;--ink:#e8eee2;--muted:#9aa790;--line:#2a3322;--accent:#a5d15c}}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;height:100dvh;display:grid;grid-template:auto minmax(0,1fr)/minmax(0,1fr) 270px;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,sans-serif}
+header{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;padding:12px 16px;border-bottom:1px solid var(--line)}
+h1{margin:0;font-size:1.4rem}
 #note{color:var(--muted)}
-figure{margin:0;background:var(--card)}
-img{display:block;width:100%;aspect-ratio:4/3;object-fit:contain;background:#000}
-figcaption{padding:6px 10px;font-size:.9rem}
-#latest img{aspect-ratio:auto;max-height:75vh}
-#older{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin-top:24px}
+main{display:flex;flex-direction:column;min-width:0;min-height:0;background:#000;color:#fff}
+#link{flex:1;min-height:0}
+#big{display:block;width:100%;height:100%;object-fit:contain}
+.bar{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding:10px}
+#when{width:100%;text-align:center;font-size:1.1rem}
+.bar button{font:inherit;color:#fff;background:#222;border:1px solid #555;border-radius:6px;padding:8px 16px;cursor:pointer}
+.bar button:disabled{opacity:.4;cursor:default}
+nav{position:relative;overflow-y:auto;min-height:0;background:var(--panel);border-left:1px solid var(--line)}
+nav h2{position:sticky;top:0;margin:0;padding:8px 12px;font-size:.95rem;background:var(--panel)}
+nav button{display:flex;gap:10px;align-items:center;width:100%;padding:6px 12px 6px 8px;border:0;border-left:4px solid transparent;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+nav button[aria-current=true]{border-left-color:var(--accent);background:var(--bg);font-weight:600}
+nav img{width:96px;height:56px;object-fit:cover;background:#000}
+nav small{display:block;color:var(--muted);font-weight:400}
+:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+@media(max-width:700px){
+body{height:auto;grid-template:auto 65vh 50vh/minmax(0,1fr)}
+nav{border-left:0}
+}
 </style>
-<h1>Hydra experiment</h1>
-<p id="note">Loading images…</p>
-<div id="latest"></div>
-<div id="older"></div>
+<header><h1>Hydra experiment</h1><span id="note">Loading images…</span></header>
+<main>
+  <a id="link" target="_blank" title="Open full size"><img id="big" alt=""></a>
+  <div class="bar">
+    <div id="when"></div>
+    <button id="older">◀ Older</button>
+    <button id="play">Play time-lapse</button>
+    <button id="newer">Newer ▶</button>
+  </div>
+</main>
+<nav id="list" aria-label="All images"></nav>
 <script>
-// Works out your username and repo name from the github.io address
 const owner = location.hostname.split('.')[0];
 const repo = location.pathname.split('/')[1] || location.hostname;
 const $ = id => document.getElementById(id);
+let files = [], index = 0, run = 0, playing = false;
 
-function label(name) {
+const kind = name => name.includes('_ET') ? 'Taken' : 'Downloaded';
+
+function when(name) {
   const m = name.match(/(\d{4})-(\d\d)-(\d\d)_(\d\d)-(\d\d)/);
-  if (!m) return name;
+  if (!m) return {day: 'Other', time: name};
   const [y, mo, d, h, mi] = m.slice(1).map(Number);
-  return (name.includes('_ET') ? 'Taken ' : 'Downloaded ') + new Date(Date.UTC(y, mo - 1, d, h, mi)).toLocaleString('en-US',
-    {timeZone: 'UTC', dateStyle: 'medium', timeStyle: 'short'}) + ' Eastern';
+  const date = new Date(Date.UTC(y, mo - 1, d, h, mi));
+  const fmt = options => date.toLocaleString('en-US', {timeZone: 'UTC', ...options});
+  return {day: fmt({month: 'long', day: 'numeric', year: 'numeric'}), time: fmt({hour: 'numeric', minute: '2-digit'})};
 }
 
-function figure(file) {
-  const fig = document.createElement('figure');
-  const a = document.createElement('a');
-  const img = document.createElement('img');
-  const cap = document.createElement('figcaption');
-  a.href = img.src = file.download_url;
-  a.target = '_blank';
-  img.loading = 'lazy';
-  cap.textContent = img.alt = label(file.name);
-  a.append(img);
-  fig.append(a, cap);
-  return fig;
+function show(i) {
+  index = Math.max(0, Math.min(files.length - 1, i));
+  const file = files[index], t = when(file.name);
+  $('big').src = $('link').href = file.download_url;
+  $('when').textContent = $('big').alt = `${kind(file.name)} ${t.day}, ${t.time} Eastern`;
+  $('older').disabled = index === files.length - 1;
+  $('newer').disabled = index === 0;
+  const list = $('list'), buttons = list.querySelectorAll('button');
+  buttons.forEach((b, n) => b.setAttribute('aria-current', n === index));
+  const b = buttons[index];
+  if (b.offsetTop < list.scrollTop + 36 || b.offsetTop + b.offsetHeight > list.scrollTop + list.clientHeight)
+    list.scrollTop = b.offsetTop - list.clientHeight / 2;
+}
+
+function renderList() {
+  let day;
+  $('list').replaceChildren(...files.flatMap((file, i) => {
+    const t = when(file.name);
+    const button = document.createElement('button');
+    const img = new Image(), text = document.createElement('span'), small = document.createElement('small');
+    img.loading = 'lazy';
+    img.src = file.download_url;
+    img.alt = '';
+    small.textContent = kind(file.name);
+    text.append(t.time, small);
+    button.append(img, text);
+    button.onclick = () => { stop(); show(i); };
+    if (t.day === day) return [button];
+    day = t.day;
+    const heading = document.createElement('h2');
+    heading.textContent = day;
+    return [heading, button];
+  }));
+}
+
+function stop() {
+  playing = false;
+  run++;
+  $('play').textContent = 'Play time-lapse';
+}
+
+async function play() {
+  if (playing) return stop();
+  if (files.length < 2) return;
+  playing = true;
+  const mine = ++run;
+  $('play').textContent = 'Pause';
+  if (index === 0) show(files.length - 1);
+  while (mine === run && index > 0) {
+    await $('big').decode().catch(() => {});
+    await new Promise(done => setTimeout(done, 700));
+    if (mine === run) show(index - 1);
+  }
+  if (mine === run) stop();
 }
 
 async function load() {
   try {
     const res = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/images`);
     if (!res.ok) throw new Error(res.status);
-    const files = (await res.json())
+    const next = (await res.json())
       .filter(f => /\.(jpe?g|png)$/i.test(f.name))
       .sort((a, b) => b.name.localeCompare(a.name));
-    $('latest').replaceChildren(...files.slice(0, 1).map(figure));
-    $('older').replaceChildren(...files.slice(1).map(figure));
-    $('note').textContent = `${files.length} images, newest first`;
+    $('note').textContent = next.length ? `${next.length} images` : 'No images yet';
+    const names = list => list.map(f => f.name).join();
+    if (!next.length || names(next) === names(files)) return;
+    const viewing = index > 0 && files[index].name;  // otherwise follow the newest
+    stop();
+    files = next;
+    renderList();
+    show(files.findIndex(f => f.name === viewing));
   } catch (e) {
     $('note').textContent = `Couldn’t load the images (error: ${e.message}). Check that the repo is public, then try again later.`;
   }
 }
+
+$('older').onclick = () => { stop(); show(index + 1); };
+$('newer').onclick = () => { stop(); show(index - 1); };
+$('play').onclick = play;
+addEventListener('keydown', e => {
+  const step = {ArrowLeft: 1, ArrowDown: 1, ArrowRight: -1, ArrowUp: -1}[e.key];
+  if (step && files.length) { e.preventDefault(); stop(); show(index + step); }
+});
+$('older').disabled = $('newer').disabled = true;
 load();
 setInterval(load, 5 * 60 * 1000);
 </script>
