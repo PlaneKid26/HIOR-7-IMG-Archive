@@ -9,7 +9,7 @@
 :root{color-scheme:light;--bg:#eef1ec;--panel:#fff;--ink:#18220f;--muted:#5b6752;--line:#d3dbcc;--accent:#47741a}
 @media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0c100a;--panel:#151b11;--ink:#e8eee2;--muted:#9aa790;--line:#2a3322;--accent:#a5d15c}}
 *{box-sizing:border-box}
-body{margin:0;height:100vh;height:100dvh;display:grid;grid-template:auto minmax(0,1fr)/minmax(0,1fr) 270px;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,sans-serif}
+body{margin:0;height:100vh;height:100dvh;display:grid;grid-template:auto minmax(0,1fr)/minmax(0,1fr) 290px;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,sans-serif}
 header{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;padding:12px 16px;border-bottom:1px solid var(--line)}
 h1{margin:0;font-size:1.4rem}
 #note{color:var(--muted)}
@@ -21,9 +21,16 @@ main{display:flex;flex-direction:column;min-width:0;min-height:0;background:#000
 .bar button{font:inherit;color:#fff;background:#222;border:1px solid #555;border-radius:6px;padding:8px 16px;cursor:pointer}
 .bar button:disabled{opacity:.4;cursor:default}
 aside{display:flex;flex-direction:column;min-height:0;background:var(--panel);border-left:1px solid var(--line)}
-#iss{padding:8px 12px;border-bottom:1px solid var(--line)}
-#iss summary{font-weight:700;font-size:.95rem;cursor:pointer}
-#map{height:180px;margin-top:6px;isolation:isolate}
+#iss,#telemetry{padding:8px 12px;border-bottom:1px solid var(--line)}
+#iss summary,#telemetry summary{font-weight:700;font-size:.95rem;cursor:pointer}
+#map{height:150px;margin-top:6px;isolation:isolate}
+#telemetry iframe{display:block;width:100%;height:145px;margin-top:6px;border:0;border-radius:4px;background:var(--bg)}
+#telemetry.empty iframe{display:none}
+#no-telemetry{display:none;margin-top:6px;padding:16px 12px;border:1px dashed var(--line);border-radius:6px;background:var(--bg);text-align:center}
+#telemetry.empty #no-telemetry{display:block}
+#no-telemetry strong{display:block;font-size:.92rem;color:var(--ink)}
+#no-telemetry span{display:block;margin-top:2px;font-size:.82rem;color:var(--muted)}
+#toggle-charts{margin-top:8px;padding:4px 10px;border:1px solid var(--line);border-radius:4px;background:var(--panel);color:var(--ink);font:inherit;font-size:.8rem;cursor:pointer}
 #isstext,#key{margin:6px 0 0;font-size:.85rem;color:var(--muted)}
 nav{position:relative;flex:1;overflow-y:auto;min-height:0}
 #play[aria-pressed=true]{background:#a5d15c;border-color:#a5d15c;color:#000}
@@ -55,6 +62,20 @@ nav{flex:none;height:50vh}
     <div id="map"></div>
     <p id="isstext">Finding the station…</p>
     <p id="key">Solid line: last 30 minutes. Dashed: next hour.</p>
+  </details>
+  <details id="telemetry" open>
+    <summary>Habitat telemetry</summary>
+    <div id="no-telemetry" role="status">
+      <strong>No live telemetry available</strong>
+      <span id="telemetry-reason">No recent MS5803 sensor readings were received from the ISS payload.</span>
+      <button id="show-charts" type="button">Show charts anyway</button>
+    </div>
+    <iframe id="grafana-temp" title="Space Tango HIOR-EDU07 temperature telemetry" loading="lazy"></iframe>
+    <iframe id="grafana-press" title="Space Tango HIOR-EDU07 pressure telemetry" loading="lazy"></iframe>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+      <p id="key">MS5803 tracks the Hydra water chamber.</p>
+      <button id="toggle-charts" type="button" title="Switch between live charts and no-telemetry notice">No data?</button>
+    </div>
   </details>
   <nav id="list" aria-label="All images"></nav>
 </aside>
@@ -139,7 +160,7 @@ async function load() {
     $('note').textContent = next.length ? `${next.length} images` : 'No images yet';
     const names = list => list.map(f => f.name).join();
     if (!next.length || names(next) === names(files)) return;
-    const viewing = (playing || index > 0) && files[index]?.name;  // otherwise follow the newest
+    const viewing = (playing || index > 0) && files[index]?.name;
     files = next;
     renderList();
     show(files.findIndex(f => f.name === viewing));
@@ -213,13 +234,68 @@ async function drawPath() {
     past.setLatLngs(copies(line.slice(0, 11)));
     ahead.setLatLngs(copies(line.slice(10)));
   } catch (e) {
-    pathAt = 0;  // try again in a minute
+    pathAt = 0;
   } finally {
     drawing = false;
   }
 }
 
-// Remember whether the tracker drawer was left closed
+// Space Tango Grafana telemetry embeds + automatic & manual no-data fallback
+const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+let forceShowCharts = false;
+
+function setTelemetryEmpty(isEmpty, reason) {
+  if (forceShowCharts) isEmpty = false;
+  $('telemetry').classList.toggle('empty', isEmpty);
+  $('toggle-charts').textContent = isEmpty ? 'Show charts' : 'No data?';
+  if (reason) $('telemetry-reason').textContent = reason;
+}
+
+async function checkTelemetryHealth() {
+  if (!$('telemetry').open || forceShowCharts) return;
+  try {
+    const res = await fetch('https://data.spacetango.com/grafana/api/dashboards/uid/cszgbv2', {mode: 'cors'});
+    if (!res.ok) {
+      setTelemetryEmpty(true, `Space Tango telemetry server returned status ${res.status}.`);
+      return;
+    }
+    setTelemetryEmpty(false);
+  } catch {
+    // If CORS blocks direct JSON inspection, fall back to keeping charts visible unless toggled
+  }
+}
+
+function updateGrafana() {
+  if (!$('telemetry').open) return;
+  const theme = darkQuery.matches ? 'dark' : 'light';
+  const base = `https://data.spacetango.com/grafana/d-solo/cszgbv2/hior-edu07?orgId=1&timezone=browser&var-query0=HIOR_EDU07_1&refresh=auto&theme=${theme}&__feature.dashboardScene=true`;
+  const tempUrl = `${base}&panelId=panel-9`;
+  const pressUrl = `${base}&panelId=panel-12`;
+  if ($('grafana-temp').src !== tempUrl) $('grafana-temp').src = tempUrl;
+  if ($('grafana-press').src !== pressUrl) $('grafana-press').src = pressUrl;
+  checkTelemetryHealth();
+}
+
+$('show-charts').onclick = () => {
+  forceShowCharts = true;
+  setTelemetryEmpty(false);
+};
+$('toggle-charts').onclick = () => {
+  const showingEmpty = $('telemetry').classList.contains('empty');
+  forceShowCharts = showingEmpty;
+  setTelemetryEmpty(!showingEmpty, 'No recent MS5803 sensor readings are currently displayed.');
+};
+
+try { $('telemetry').open = localStorage.getItem('telemetryHidden') !== 'yes'; } catch {}
+$('telemetry').addEventListener('toggle', () => {
+  try { localStorage.setItem('telemetryHidden', $('telemetry').open ? 'no' : 'yes'); } catch {}
+  updateGrafana();
+});
+darkQuery.addEventListener('change', updateGrafana);
+updateGrafana();
+setInterval(checkTelemetryHealth, 5 * 60 * 1000);
+
+// Remember whether the ISS tracker drawer was left closed
 try { $('iss').open = localStorage.getItem('issHidden') !== 'yes'; } catch {}
 $('iss').addEventListener('toggle', () => {
   try { localStorage.setItem('issHidden', $('iss').open ? 'no' : 'yes'); } catch {}
