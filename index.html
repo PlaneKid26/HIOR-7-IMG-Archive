@@ -28,7 +28,7 @@ function label(name) {
   const m = name.match(/(\d{4})-(\d\d)-(\d\d)_(\d\d)-(\d\d)/);
   if (!m) return name;
   const [y, mo, d, h, mi] = m.slice(1).map(Number);
-  return 'Saved ' + new Date(Date.UTC(y, mo - 1, d, h, mi)).toLocaleString('en-US',
+  return (name.includes('_ET') ? 'Taken ' : 'Downloaded ') + new Date(Date.UTC(y, mo - 1, d, h, mi)).toLocaleString('en-US',
     {timeZone: 'UTC', dateStyle: 'medium', timeStyle: 'short'}) + ' Eastern';
 }
 
