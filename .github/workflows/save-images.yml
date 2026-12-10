@@ -18,7 +18,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Poll every 30 seconds for ~4.5 minutes
+      - name: Poll every 5 seconds for ~4.5 minutes
         run: |
           mkdir -p images
           OLD_HASH=$(cat last_hash.txt 2>/dev/null || echo "")
@@ -45,16 +45,20 @@ jobs:
             fi
 
             rm -f latest.jpg
-            if [ "$i" -lt 9 ]; then
+            if [ "$i" -lt 54 ]; then
               sleep 5
             fi
           done
+
+      - name: Rebuild page
+        run: python3 build_page.py || echo "Page build failed; images will still be saved."
 
       - name: Commit new images to repo
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add images/ last_hash.txt
+          if [ -f experiment.html ]; then git add experiment.html; fi
           if ! git diff --staged --quiet; then
             git commit -m "Add new hydra image(s)"
             git pull --rebase origin main
@@ -65,7 +69,7 @@ jobs:
           fi
 
       - name: Trigger next 5-minute run
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           curl -fsSL -X POST \
             -H "Authorization: Bearer ${{ secrets.WORKFLOW_PAT }}" \
