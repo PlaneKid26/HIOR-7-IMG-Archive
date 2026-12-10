@@ -160,7 +160,7 @@ load();
 setInterval(load, 5 * 60 * 1000);
 
 // ISS tracker: live position from wheretheiss.at
-let map, dot, past, ahead, pathAt = 0;
+let map, dot, past, ahead, pathAt = 0, drawing = false;
 if (window.L) {
   map = L.map('map').setView([0, 0], 0);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution: '© OpenStreetMap contributors'}).addTo(map);
@@ -170,7 +170,7 @@ if (window.L) {
 }
 
 async function track() {
-  if (document.hidden || !$('iss').open) return;
+  if (document.hidden || !$('iss').open || drawing) return;
   try {
     const res = await fetch('https://api.wheretheiss.at/v1/satellites/25544?units=miles');
     if (!res.ok) throw new Error(res.status);
@@ -186,17 +186,19 @@ async function track() {
     $('isstext').textContent = 'ISS position is unavailable right now.';
   }
 }
+
 // Orbit path: one point every 3 minutes, from 30 minutes ago to about an hour ahead
 async function drawPath() {
-  if (!map || document.hidden || !$('iss').open || Date.now() - pathAt < 5 * 60 * 1000) return;
+  if (!map || document.hidden || !$('iss').open || drawing || Date.now() - pathAt < 5 * 60 * 1000) return;
+  drawing = true;
   pathAt = Date.now();
   try {
     const now = Math.floor(pathAt / 1000);
     const times = Array.from({length: 30}, (_, i) => now + (i - 10) * 180);
     const points = [];
-    for (let i = 0; i < times.length; i += 10) {  // the service allows 10 times per request
-      await new Promise(done => setTimeout(done, 1500));
-      const res = await fetch(`https://api.wheretheiss.at/v1/satellites/25544/positions?timestamps=${times.slice(i, i + 10)}`);
+    for (let i = 0; i < times.length; i += 10) {
+      await new Promise(done => setTimeout(done, 2200));
+      const res = await fetch(`https://api.wheretheiss.at/v1/satellites/25544/positions?timestamps=${times.slice(i, i + 10)}&units=miles`);
       if (!res.ok) throw new Error(res.status);
       points.push(...await res.json());
     }
@@ -212,6 +214,8 @@ async function drawPath() {
     ahead.setLatLngs(copies(line.slice(10)));
   } catch (e) {
     pathAt = 0;  // try again in a minute
+  } finally {
+    drawing = false;
   }
 }
 
