@@ -13,7 +13,7 @@ concurrency:
 jobs:
   fetch-image:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -24,11 +24,14 @@ jobs:
           OLD_HASH=$(cat last_hash.txt 2>/dev/null || echo "")
           BASE_URL="https://spacetango-customer-assets.s3.amazonaws.com/customer_assets/HIOR/EDU07/hydra_latest.jpg"
 
-          for i in $(seq 1 54); do
+          END=$((SECONDS + 270))
+          i=0
+          while [ "$SECONDS" -lt "$END" ]; do
+            i=$((i + 1))
             CACHE_BUSTER=$(date +%s%3N)
-            curl -fsSL "${BASE_URL}?r=${CACHE_BUSTER}" -o latest.jpg || true
 
-            if [ -s latest.jpg ] && file latest.jpg | grep -q "JPEG"; then
+            # Only accept a download that finished, so half an image is never saved
+            if curl -fsSL --max-time 20 "${BASE_URL}?r=${CACHE_BUSTER}" -o latest.jpg && file latest.jpg | grep -q "JPEG"; then
               NEW_HASH=$(sha256sum latest.jpg | awk '{print $1}')
 
               if [ "$NEW_HASH" != "$OLD_HASH" ]; then
@@ -41,14 +44,22 @@ jobs:
                 echo "Check $i: No change."
               fi
             else
-              echo "Check $i: Downloaded file was not a valid JPEG."
+              echo "Check $i: Download failed or was not a JPEG."
             fi
 
             rm -f latest.jpg
-            if [ "$i" -lt 54 ]; then
-              sleep 5
-            fi
+            sleep 5
           done
+
+      - name: Label images with the time printed on them
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          if ls images/hydra_????-??-??_??-??-??.jpg >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq tesseract-ocr python3-pil
+            /usr/bin/python3 rename_images.py
+          fi
 
       - name: Rebuild page
         run: python3 build_page.py || echo "Page build failed; images will still be saved."
@@ -71,7 +82,7 @@ jobs:
       - name: Trigger next 5-minute run
         if: ${{ !cancelled() }}
         run: |
-          curl -fsSL -X POST \
+          curl -fsSL --max-time 30 --retry 3 -X POST \
             -H "Authorization: Bearer ${{ secrets.WORKFLOW_PAT }}" \
             -H "Accept: application/vnd.github+json" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
