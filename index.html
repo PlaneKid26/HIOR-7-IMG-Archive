@@ -3,6 +3,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hydra experiment</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
 :root{color-scheme:light;--bg:#eef1ec;--panel:#fff;--ink:#18220f;--muted:#5b6752;--line:#d3dbcc;--accent:#47741a}
 @media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0c100a;--panel:#151b11;--ink:#e8eee2;--muted:#9aa790;--line:#2a3322;--accent:#a5d15c}}
@@ -18,7 +20,13 @@ main{display:flex;flex-direction:column;min-width:0;min-height:0;background:#000
 #when{width:100%;text-align:center;font-size:1.1rem}
 .bar button{font:inherit;color:#fff;background:#222;border:1px solid #555;border-radius:6px;padding:8px 16px;cursor:pointer}
 .bar button:disabled{opacity:.4;cursor:default}
-nav{position:relative;overflow-y:auto;min-height:0;background:var(--panel);border-left:1px solid var(--line)}
+aside{display:flex;flex-direction:column;min-height:0;background:var(--panel);border-left:1px solid var(--line)}
+#iss{padding:8px 12px;border-bottom:1px solid var(--line)}
+#iss h2{margin:0 0 6px;font-size:.95rem}
+#map{height:180px;isolation:isolate}
+#isstext{margin:6px 0 0;font-size:.85rem;color:var(--muted)}
+nav{position:relative;flex:1;overflow-y:auto;min-height:0}
+#play[aria-pressed=true]{background:#a5d15c;border-color:#a5d15c;color:#000}
 nav h2{position:sticky;top:0;margin:0;padding:8px 12px;font-size:.95rem;background:var(--panel)}
 nav button{display:flex;gap:10px;align-items:center;width:100%;padding:6px 12px 6px 8px;border:0;border-left:4px solid transparent;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
 nav button[aria-current=true]{border-left-color:var(--accent);background:var(--bg);font-weight:600}
@@ -26,8 +34,9 @@ nav img{width:96px;height:56px;object-fit:cover;background:#000}
 nav small{display:block;color:var(--muted);font-weight:400}
 :focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 @media(max-width:700px){
-body{height:auto;grid-template:auto 65vh 50vh/minmax(0,1fr)}
-nav{border-left:0}
+body{height:auto;grid-template:auto 65vh auto/minmax(0,1fr)}
+aside{border-left:0}
+nav{flex:none;height:50vh}
 }
 </style>
 <header><h1>Hydra experiment</h1><span id="note">Loading images…</span></header>
@@ -36,11 +45,18 @@ nav{border-left:0}
   <div class="bar">
     <div id="when"></div>
     <button id="older">◀ Older</button>
-    <button id="play">Play time-lapse</button>
+    <button id="play" aria-pressed="false">Time-lapse: off</button>
     <button id="newer">Newer ▶</button>
   </div>
 </main>
-<nav id="list" aria-label="All images"></nav>
+<aside>
+  <section id="iss">
+    <h2>Where the ISS is now</h2>
+    <div id="map"></div>
+    <p id="isstext">Finding the station…</p>
+  </section>
+  <nav id="list" aria-label="All images"></nav>
+</aside>
 <script>
 const owner = location.hostname.split('.')[0];
 const repo = location.pathname.split('/')[1] || location.hostname;
@@ -84,7 +100,7 @@ function renderList() {
     small.textContent = kind(file.name);
     text.append(t.time, small);
     button.append(img, text);
-    button.onclick = () => { stop(); show(i); };
+    button.onclick = () => { setPlaying(false); show(i); };
     if (t.day === day) return [button];
     day = t.day;
     const heading = document.createElement('h2');
@@ -93,25 +109,23 @@ function renderList() {
   }));
 }
 
-function stop() {
-  playing = false;
+function setPlaying(on) {
+  playing = on;
   run++;
-  $('play').textContent = 'Play time-lapse';
+  $('play').setAttribute('aria-pressed', on);
+  $('play').textContent = `Time-lapse: ${on ? 'on' : 'off'}`;
+  if (!on) return;
+  if (index === 0 && files.length > 1) show(files.length - 1);
+  loop(run);
 }
 
-async function play() {
-  if (playing) return stop();
-  if (files.length < 2) return;
-  playing = true;
-  const mine = ++run;
-  $('play').textContent = 'Pause';
-  if (index === 0) show(files.length - 1);
-  while (mine === run && index > 0) {
+// Oldest to newest, pause on the newest, then start over until switched off
+async function loop(mine) {
+  while (mine === run) {
     await $('big').decode().catch(() => {});
-    await new Promise(done => setTimeout(done, 700));
-    if (mine === run) show(index - 1);
+    await new Promise(done => setTimeout(done, index === 0 ? 2000 : 700));
+    if (mine === run && files.length > 1) show(index === 0 ? files.length - 1 : index - 1);
   }
-  if (mine === run) stop();
 }
 
 async function load() {
@@ -124,8 +138,7 @@ async function load() {
     $('note').textContent = next.length ? `${next.length} images` : 'No images yet';
     const names = list => list.map(f => f.name).join();
     if (!next.length || names(next) === names(files)) return;
-    const viewing = index > 0 && files[index].name;  // otherwise follow the newest
-    stop();
+    const viewing = (playing || index > 0) && files[index]?.name;  // otherwise follow the newest
     files = next;
     renderList();
     show(files.findIndex(f => f.name === viewing));
@@ -134,14 +147,42 @@ async function load() {
   }
 }
 
-$('older').onclick = () => { stop(); show(index + 1); };
-$('newer').onclick = () => { stop(); show(index - 1); };
-$('play').onclick = play;
+$('older').onclick = () => { setPlaying(false); show(index + 1); };
+$('newer').onclick = () => { setPlaying(false); show(index - 1); };
+$('play').onclick = () => setPlaying(!playing);
 addEventListener('keydown', e => {
   const step = {ArrowLeft: 1, ArrowDown: 1, ArrowRight: -1, ArrowUp: -1}[e.key];
-  if (step && files.length) { e.preventDefault(); stop(); show(index + step); }
+  if (step && files.length) { e.preventDefault(); setPlaying(false); show(index + step); }
 });
 $('older').disabled = $('newer').disabled = true;
 load();
 setInterval(load, 5 * 60 * 1000);
+
+// ISS tracker: live position from wheretheiss.at
+let map, dot;
+if (window.L) {
+  map = L.map('map').setView([0, 0], 1);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution: '© OpenStreetMap contributors'}).addTo(map);
+  dot = L.circleMarker([0, 0], {radius: 7, color: '#fff', fillColor: '#d6261c', fillOpacity: 1}).addTo(map);
+}
+
+async function track() {
+  if (document.hidden) return;
+  try {
+    const res = await fetch('https://api.wheretheiss.at/v1/satellites/25544?units=miles');
+    if (!res.ok) throw new Error(res.status);
+    const s = await res.json();
+    if (map) {
+      dot.setLatLng([s.latitude, s.longitude]);
+      map.panTo([s.latitude, s.longitude], {animate: false});
+    }
+    const lat = `${Math.abs(s.latitude).toFixed(1)}° ${s.latitude < 0 ? 'S' : 'N'}`;
+    const lon = `${Math.abs(s.longitude).toFixed(1)}° ${s.longitude < 0 ? 'W' : 'E'}`;
+    $('isstext').textContent = `${lat}, ${lon}. ${Math.round(s.altitude)} miles up at ${Math.round(s.velocity).toLocaleString('en-US')} mph, ${s.visibility === 'daylight' ? 'in sunlight' : 'in Earth’s shadow'}.`;
+  } catch (e) {
+    $('isstext').textContent = 'ISS position is unavailable right now.';
+  }
+}
+track();
+setInterval(track, 5000);
 </script>
