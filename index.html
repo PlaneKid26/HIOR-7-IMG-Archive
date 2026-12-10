@@ -22,8 +22,8 @@ main{display:flex;flex-direction:column;min-width:0;min-height:0;background:#000
 .bar button:disabled{opacity:.4;cursor:default}
 aside{display:flex;flex-direction:column;min-height:0;background:var(--panel);border-left:1px solid var(--line)}
 #iss{padding:8px 12px;border-bottom:1px solid var(--line)}
-#iss h2{margin:0 0 6px;font-size:.95rem}
-#map{height:180px;isolation:isolate}
+#iss summary{font-weight:700;font-size:.95rem;cursor:pointer}
+#map{height:180px;margin-top:6px;isolation:isolate}
 #isstext{margin:6px 0 0;font-size:.85rem;color:var(--muted)}
 nav{position:relative;flex:1;overflow-y:auto;min-height:0}
 #play[aria-pressed=true]{background:#a5d15c;border-color:#a5d15c;color:#000}
@@ -50,11 +50,11 @@ nav{flex:none;height:50vh}
   </div>
 </main>
 <aside>
-  <section id="iss">
-    <h2>Where the ISS is now</h2>
+  <details id="iss" open>
+    <summary>Where the ISS is now</summary>
     <div id="map"></div>
     <p id="isstext">Finding the station…</p>
-  </section>
+  </details>
   <nav id="list" aria-label="All images"></nav>
 </aside>
 <script>
@@ -167,7 +167,7 @@ if (window.L) {
 }
 
 async function track() {
-  if (document.hidden) return;
+  if (document.hidden || !$('iss').open) return;
   try {
     const res = await fetch('https://api.wheretheiss.at/v1/satellites/25544?units=miles');
     if (!res.ok) throw new Error(res.status);
@@ -183,6 +183,12 @@ async function track() {
     $('isstext').textContent = 'ISS position is unavailable right now.';
   }
 }
+// Remember whether the tracker drawer was left closed
+try { $('iss').open = localStorage.getItem('issHidden') !== 'yes'; } catch {}
+$('iss').addEventListener('toggle', () => {
+  try { localStorage.setItem('issHidden', $('iss').open ? 'no' : 'yes'); } catch {}
+  if ($('iss').open) { map?.invalidateSize(); track(); }
+});
 track();
 setInterval(track, 5000);
 </script>
