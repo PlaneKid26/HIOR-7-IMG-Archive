@@ -1,0 +1,65 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hydra experiment</title>
+<style>
+:root{color-scheme:light;--bg:#f3f5f8;--card:#fff;--ink:#14202e;--muted:#566579}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f1621;--card:#18222f;--ink:#e6ecf3;--muted:#9aa9bc}}
+body{margin:0 auto;max-width:1100px;padding:24px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+h1{margin:0}
+#note{color:var(--muted)}
+figure{margin:0;background:var(--card)}
+img{display:block;width:100%;aspect-ratio:4/3;object-fit:contain;background:#000}
+figcaption{padding:6px 10px;font-size:.9rem}
+#latest img{aspect-ratio:auto;max-height:75vh}
+#older{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin-top:24px}
+</style>
+<h1>Hydra experiment</h1>
+<p id="note">Loading images…</p>
+<div id="latest"></div>
+<div id="older"></div>
+<script>
+// Works out your username and repo name from the github.io address
+const owner = location.hostname.split('.')[0];
+const repo = location.pathname.split('/')[1] || location.hostname;
+const $ = id => document.getElementById(id);
+
+function label(name) {
+  const m = name.match(/(\d{4})-(\d\d)-(\d\d)_(\d\d)-(\d\d)/);
+  if (!m) return name;
+  const [y, mo, d, h, mi] = m.slice(1).map(Number);
+  return 'Saved ' + new Date(Date.UTC(y, mo - 1, d, h, mi)).toLocaleString('en-US',
+    {timeZone: 'UTC', dateStyle: 'medium', timeStyle: 'short'}) + ' Eastern';
+}
+
+function figure(file) {
+  const fig = document.createElement('figure');
+  const a = document.createElement('a');
+  const img = document.createElement('img');
+  const cap = document.createElement('figcaption');
+  a.href = img.src = file.download_url;
+  a.target = '_blank';
+  img.loading = 'lazy';
+  cap.textContent = img.alt = label(file.name);
+  a.append(img);
+  fig.append(a, cap);
+  return fig;
+}
+
+async function load() {
+  try {
+    const res = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/images`);
+    if (!res.ok) throw new Error(res.status);
+    const files = (await res.json())
+      .filter(f => /\.(jpe?g|png)$/i.test(f.name))
+      .sort((a, b) => b.name.localeCompare(a.name));
+    $('latest').replaceChildren(...files.slice(0, 1).map(figure));
+    $('older').replaceChildren(...files.slice(1).map(figure));
+    $('note').textContent = `${files.length} images, newest first`;
+  } catch (e) {
+    $('note').textContent = `Couldn’t load the images (error: ${e.message}). Check that the repo is public, then try again later.`;
+  }
+}
+load();
+setInterval(load, 5 * 60 * 1000);
+</script>
