@@ -139,7 +139,7 @@ async function load() {
     $('note').textContent = next.length ? `${next.length} images` : 'No images yet';
     const names = list => list.map(f => f.name).join();
     if (!next.length || names(next) === names(files)) return;
-    const viewing = (playing || index > 0) && files[index]?.name;
+    const viewing = (playing || index > 0) && files[index]?.name;  // otherwise follow the newest
     files = next;
     renderList();
     show(files.findIndex(f => f.name === viewing));
@@ -160,7 +160,7 @@ load();
 setInterval(load, 5 * 60 * 1000);
 
 // ISS tracker: live position from wheretheiss.at
-let map, dot, past, ahead, pathAt = 0, drawing = false;
+let map, dot, past, ahead, here, samples = [], nextPath = 0, drawing = false;
 if (window.L) {
   map = L.map('map').setView([0, 0], 0);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution: '© OpenStreetMap contributors'}).addTo(map);
@@ -169,15 +169,32 @@ if (window.L) {
   dot = L.circleMarker([0, 0], {radius: 5, color: '#fff', fillColor: '#d6261c', fillOpacity: 1}).addTo(map);
 }
 
+// Both lines start at the station's latest position, so they always meet at the dot
+function drawLines() {
+  if (!map || !here) return;
+  const follow = list => {
+    let last = here.longitude;  // keep longitude continuous across the date line
+    return [[here.latitude, last], ...list.map(p => {
+      last += (((p.longitude - last) % 360) + 540) % 360 - 180;
+      return [p.latitude, last];
+    })];
+  };
+  const copies = line => [-360, 0, 360].map(d => line.map(([lat, lon]) => [lat, lon + d]));
+  const before = samples.filter(p => p.timestamp < here.timestamp && p.timestamp >= here.timestamp - 1800);
+  past.setLatLngs(copies(follow(before.reverse())));
+  ahead.setLatLngs(copies(follow(samples.filter(p => p.timestamp > here.timestamp))));
+}
+
 async function track() {
   if (document.hidden || !$('iss').open || drawing) return;
   try {
     const res = await fetch('https://api.wheretheiss.at/v1/satellites/25544?units=miles');
     if (!res.ok) throw new Error(res.status);
-    const s = await res.json();
+    const s = here = await res.json();
     if (map) {
       dot.setLatLng([s.latitude, s.longitude]);
       map.panTo([map.getZoom() > 1 ? s.latitude : 0, s.longitude], {animate: false});
+      drawLines();
     }
     const lat = `${Math.abs(s.latitude).toFixed(1)}° ${s.latitude < 0 ? 'S' : 'N'}`;
     const lon = `${Math.abs(s.longitude).toFixed(1)}° ${s.longitude < 0 ? 'W' : 'E'}`;
@@ -189,31 +206,23 @@ async function track() {
 
 // Orbit path: one point every 3 minutes, from 30 minutes ago to about an hour ahead
 async function drawPath() {
-  if (!map || document.hidden || !$('iss').open || drawing || Date.now() - pathAt < 5 * 60 * 1000) return;
+  if (!map || document.hidden || !$('iss').open || drawing || Date.now() < nextPath) return;
   drawing = true;
-  pathAt = Date.now();
   try {
-    const now = Math.floor(pathAt / 1000);
+    const now = Math.floor(Date.now() / 1000);
     const times = Array.from({length: 30}, (_, i) => now + (i - 10) * 180);
-    const points = [];
-    for (let i = 0; i < times.length; i += 10) {
-      await new Promise(done => setTimeout(done, 2200));
-      const res = await fetch(`https://api.wheretheiss.at/v1/satellites/25544/positions?timestamps=${times.slice(i, i + 10)}&units=miles`);
+    const first = !samples.length;
+    let points = [];
+    for (const from of [10, 0, 20]) {  // the stretch just ahead first, so a line shows quickly
+      await new Promise(done => setTimeout(done, 1100));  // stay under the service's rate limit
+      const res = await fetch(`https://api.wheretheiss.at/v1/satellites/25544/positions?timestamps=${times.slice(from, from + 10)}&units=miles`);
       if (!res.ok) throw new Error(res.status);
-      points.push(...await res.json());
+      points = points.concat(await res.json()).sort((a, b) => a.timestamp - b.timestamp);
+      if (first || from === 20) { samples = points; drawLines(); }
     }
-    // Keep longitude continuous so the line doesn't streak across the map at the date line
-    let last = points[0].longitude;
-    const line = points.map(p => {
-      last += (((p.longitude - last) % 360) + 540) % 360 - 180;
-      return [p.latitude, last];
-    });
-    const shift = points[10].longitude - line[10][1];
-    const copies = part => [-360, 0, 360].map(d => part.map(([lat, lon]) => [lat, lon + shift + d]));
-    past.setLatLngs(copies(line.slice(0, 11)));
-    ahead.setLatLngs(copies(line.slice(10)));
+    nextPath = Date.now() + 5 * 60 * 1000;
   } catch (e) {
-    pathAt = 0;
+    nextPath = Date.now() + 5000;  // try again shortly
   } finally {
     drawing = false;
   }
@@ -228,5 +237,5 @@ $('iss').addEventListener('toggle', () => {
 track();
 drawPath();
 setInterval(track, 5000);
-setInterval(drawPath, 60 * 1000);
+setInterval(drawPath, 5000);
 </script>
