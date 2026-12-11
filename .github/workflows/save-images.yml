@@ -2,6 +2,8 @@ name: Archive Hydra Images
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "17,47 * * * *"   # safety net: restarts the chain if it ever stops
 
 permissions:
   contents: write
@@ -17,6 +19,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: main   # always start from the newest copy of the repo
 
       - name: Poll every 5 seconds for ~4.5 minutes
         run: |
@@ -82,7 +86,7 @@ jobs:
       - name: Trigger next 5-minute run
         if: ${{ !cancelled() }}
         run: |
-          curl -fsSL --max-time 30 --retry 3 -X POST \
+          curl -fsSL --max-time 30 --retry 6 --retry-delay 30 --retry-all-errors -X POST \
             -H "Authorization: Bearer ${{ secrets.WORKFLOW_PAT }}" \
             -H "Accept: application/vnd.github+json" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
