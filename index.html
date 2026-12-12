@@ -18,8 +18,13 @@ h1{margin:0;font-size:1.4rem}
 .modes button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--bg)}
 .modes button:disabled{opacity:.5;cursor:default}
 main{display:flex;flex-direction:column;min-width:0;min-height:0;background:#000;color:#fff}
-#link{flex:1;min-height:0}
-#big{display:block;width:100%;height:100%;object-fit:contain}
+#stage{position:relative;flex:1;min-height:0;overflow:hidden;touch-action:pan-y}
+#stage.zoomed{cursor:grab}
+#stage.dragging{cursor:grabbing}
+#big{display:block;width:100%;height:100%;object-fit:contain;transform-origin:0 0;user-select:none;-webkit-user-drag:none}
+.zoom{position:absolute;top:8px;right:8px;display:flex;flex-direction:column;gap:4px}
+.zoom button,.zoom a{width:38px;height:38px;display:grid;place-items:center;font:inherit;font-size:1.2rem;color:#fff;background:rgba(0,0,0,.65);border:1px solid #777;border-radius:6px;cursor:pointer;text-decoration:none}
+#zreset{font-size:.8rem}
 .bar{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding:10px}
 #when{width:100%;text-align:center;font-size:1.1rem}
 .bar button{font:inherit;color:#fff;background:#222;border:1px solid #555;border-radius:6px;padding:8px 16px;cursor:pointer}
@@ -47,7 +52,15 @@ nav{flex:none;height:50vh}
   <span class="modes"><button data-mode="photos" aria-pressed="true">Photos</button><button data-mode="gifs" id="gifbtn" aria-pressed="false" disabled>GIFs</button></span>
 </header>
 <main>
-  <a id="link" target="_blank" title="Open full size"><img id="big" alt=""></a>
+  <div id="stage" title="Scroll or pinch to zoom, drag to pan, double-click to zoom in and out">
+    <img id="big" alt="" draggable="false">
+    <div class="zoom">
+      <button id="zin" aria-label="Zoom in">+</button>
+      <button id="zout" aria-label="Zoom out">−</button>
+      <button id="zreset" aria-label="Reset zoom">1×</button>
+      <a id="link" target="_blank" aria-label="Open full size" title="Open full size in a new tab">↗</a>
+    </div>
+  </div>
   <div class="bar">
     <div id="when"></div>
     <button id="older">◀ Older</button>
@@ -153,6 +166,7 @@ function setMode(m) {
   index = 0;
   files = sets[m];
   document.querySelectorAll('.modes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === m));
+  zoomAt(1, ...center());
   $('play').disabled = m === 'gifs';
   $('note').textContent = files.length ? `${files.length} ${m === 'gifs' ? 'GIFs' : 'images'}` : 'Nothing here yet';
   renderList();
@@ -194,11 +208,84 @@ async function load() {
 }
 
 document.querySelectorAll('.modes button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
-$('big').onerror = () => { if (mode === 'gifs') $('when').textContent += ' (couldn’t display here; click to download)'; };
+$('big').onerror = () => { if (mode === 'gifs') $('when').textContent += ' (couldn’t display here; use ↗ to download)'; };
+// Zoom and pan: the zoom stays put when you switch images, so you can watch one spot change over time
+const stage = $('stage'), big = $('big'), MAX_ZOOM = 10;
+let zoom = 1, panX = 0, panY = 0;
+
+function applyZoom() {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  panX = Math.min(0, Math.max(w - w * zoom, panX));
+  panY = Math.min(0, Math.max(h - h * zoom, panY));
+  big.style.transform = zoom === 1 ? '' : `translate(${panX}px, ${panY}px) scale(${zoom})`;
+  stage.style.touchAction = zoom > 1 ? 'none' : 'pan-y';
+  stage.classList.toggle('zoomed', zoom > 1);
+  $('zreset').textContent = `${+zoom.toFixed(1)}×`;
+}
+
+// Zoom while keeping the point under (x, y) in place
+function zoomAt(next, x, y) {
+  next = Math.min(MAX_ZOOM, Math.max(1, next));
+  panX = x - (x - panX) * (next / zoom);
+  panY = y - (y - panY) * (next / zoom);
+  zoom = next;
+  applyZoom();
+}
+const center = () => [stage.clientWidth / 2, stage.clientHeight / 2];
+const local = e => { const r = stage.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+
+stage.addEventListener('wheel', e => {
+  e.preventDefault();
+  zoomAt(zoom * Math.exp(-(e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY) * 0.002), ...local(e));
+}, {passive: false});
+
+stage.addEventListener('dblclick', e => {
+  if (!e.target.closest('.zoom')) zoomAt(zoom > 1.01 ? 1 : 3, ...local(e));
+});
+
+const pointers = new Map();
+let pinchStart = 0, pinchZoom = 1;
+const spread = () => { const [a, b] = [...pointers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+stage.addEventListener('pointerdown', e => {
+  if (e.target.closest('.zoom')) return;
+  stage.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
+  if (pointers.size === 2) { pinchStart = spread(); pinchZoom = zoom; }
+  stage.classList.toggle('dragging', zoom > 1);
+});
+stage.addEventListener('pointermove', e => {
+  const last = pointers.get(e.pointerId);
+  if (!last) return;
+  pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
+  if (pointers.size === 2) {
+    const [a, b] = [...pointers.values()], r = stage.getBoundingClientRect();
+    zoomAt(pinchZoom * spread() / pinchStart, (a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top);
+  } else if (zoom > 1) {
+    panX += e.clientX - last.x;
+    panY += e.clientY - last.y;
+    applyZoom();
+  }
+});
+const lift = e => { pointers.delete(e.pointerId); if (!pointers.size) stage.classList.remove('dragging'); };
+stage.addEventListener('pointerup', lift);
+stage.addEventListener('pointercancel', lift);
+
+$('zin').onclick = () => zoomAt(zoom * 1.5, ...center());
+$('zout').onclick = () => zoomAt(zoom / 1.5, ...center());
+$('zreset').onclick = () => zoomAt(1, ...center());
+addEventListener('resize', applyZoom);
+applyZoom();
+
 $('older').onclick = () => { setPlaying(false); show(index + 1); };
 $('newer').onclick = () => { setPlaying(false); show(index - 1); };
 $('play').onclick = () => setPlaying(!playing);
 addEventListener('keydown', e => {
+  const zoomKey = {'+': 1.5, '=': 1.5, '-': 1 / 1.5, '_': 1 / 1.5, '0': 0}[e.key];
+  if (zoomKey !== undefined && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    zoomAt(zoomKey ? zoom * zoomKey : 1, ...center());
+    return;
+  }
   const step = {ArrowLeft: 1, ArrowDown: 1, ArrowRight: -1, ArrowUp: -1}[e.key];
   if (step && files.length) { e.preventDefault(); setPlaying(false); show(index + step); }
 });
