@@ -23,15 +23,59 @@ jobs:
           ref: main   # always start from the newest copy of the repo
 
       - name: Poll every 5 seconds for ~4.5 minutes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          mkdir -p images
+          mkdir -p images .gifs
+          touch gif_state.txt
           OLD_HASH=$(cat last_hash.txt 2>/dev/null || echo "")
           BASE_URL="https://spacetango-customer-assets.s3.amazonaws.com/customer_assets/HIOR/EDU07/hydra_latest.jpg"
+
+          # Time-lapse GIFs: checked every ~30 seconds. Each new version goes to a GitHub release
+          # (not into the repo), so big files never fill the repo up.
+          GIF_BASE="https://spacetango-customer-assets.s3.amazonaws.com/customer_assets/HIOR/EDU07"
+          GIF_NAMES="hydra_latest"   # the GIF file name, without .gif
+          MAX_BYTES=209715200   # 200 MB
+
+          check_gif() {
+            for NAME in $GIF_NAMES; do
+              HEADERS=$(curl -sfI --max-time 20 "$GIF_BASE/$NAME.gif") || { echo "GIF check: $NAME.gif is not available yet."; continue; }
+              TAG=$(echo "$HEADERS" | grep -i '^etag:' | tr -d '"\r' | awk '{print $2}')
+              WHEN=$(echo "$HEADERS" | grep -i '^last-modified:' | cut -d' ' -f2- | tr -d '\r')
+              SIZE=$(echo "$HEADERS" | grep -i '^content-length:' | tr -d '\r' | awk '{print $2}')
+              if [ -z "$TAG" ] || grep -qxF "$NAME $TAG" gif_state.txt; then continue; fi
+
+              # Name the file by when it was uploaded, not when we noticed it
+              STAMP=$(TZ="America/Detroit" date -d "$WHEN" +"%Y-%m-%d_%H-%M-%S" 2>/dev/null || TZ="America/Detroit" date +"%Y-%m-%d_%H-%M-%S")
+              OUT=".gifs/${NAME%_latest}_${STAMP}.gif"
+              if [ "${SIZE:-0}" -gt "$MAX_BYTES" ]; then
+                echo "GIF $NAME.gif is $SIZE bytes, too big; skipped."
+              elif curl -fsSL --max-time 240 "$GIF_BASE/$NAME.gif" -o gif_download.gif && file gif_download.gif | grep -q "GIF image" && { [ -z "$SIZE" ] || [ "$(stat -c %s gif_download.gif)" = "$SIZE" ]; }; then
+                mv gif_download.gif "$OUT"
+                if { gh release view gifs >/dev/null 2>&1 || gh release create gifs --title "Hydra GIFs" --notes "Time-lapse GIFs saved automatically."; } && gh release upload gifs "$OUT" --clobber; then
+                  echo "Saved new GIF to the 'gifs' release: $OUT"
+                else
+                  echo "GIF upload for $NAME failed; will retry."
+                  rm -f "$OUT"
+                  continue
+                fi
+              else
+                echo "GIF download for $NAME was incomplete; will retry."
+                rm -f gif_download.gif
+                continue
+              fi
+              grep -v "^$NAME " gif_state.txt > gif_state.tmp || true
+              echo "$NAME $TAG" >> gif_state.tmp
+              mv gif_state.tmp gif_state.txt
+            done
+          }
 
           END=$((SECONDS + 270))
           i=0
           while [ "$SECONDS" -lt "$END" ]; do
             i=$((i + 1))
+            if [ $((i % 6)) -eq 1 ]; then check_gif || true; fi
             CACHE_BUSTER=$(date +%s%3N)
 
             # Only accept a download that finished, so half an image is never saved
@@ -72,7 +116,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add images/ last_hash.txt
+          git add images/ last_hash.txt gif_state.txt
           if [ -f experiment.html ]; then git add experiment.html; fi
           if ! git diff --staged --quiet; then
             git commit -m "Add new hydra image(s)"
