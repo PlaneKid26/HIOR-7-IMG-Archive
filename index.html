@@ -13,6 +13,10 @@ body{margin:0;height:100vh;height:100dvh;display:grid;grid-template:auto minmax(
 header{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;padding:12px 16px;border-bottom:1px solid var(--line)}
 h1{margin:0;font-size:1.4rem}
 #note{color:var(--muted)}
+.modes{margin-left:auto;display:flex;gap:4px}
+.modes button{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:4px 12px;cursor:pointer}
+.modes button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+.modes button:disabled{opacity:.5;cursor:default}
 main{display:flex;flex-direction:column;min-width:0;min-height:0;background:#000;color:#fff}
 #link{flex:1;min-height:0}
 #big{display:block;width:100%;height:100%;object-fit:contain}
@@ -39,7 +43,9 @@ aside{border-left:0}
 nav{flex:none;height:50vh}
 }
 </style>
-<header><h1>Hydra experiment</h1><span id="note">Loading images…</span></header>
+<header><h1>Hydra experiment</h1><span id="note">Loading images…</span>
+  <span class="modes"><button data-mode="photos" aria-pressed="true">Photos</button><button data-mode="gifs" id="gifbtn" aria-pressed="false" disabled>GIFs</button></span>
+</header>
 <main>
   <a id="link" target="_blank" title="Open full size"><img id="big" alt=""></a>
   <div class="bar">
@@ -62,9 +68,10 @@ nav{flex:none;height:50vh}
 const owner = location.hostname.split('.')[0];
 const repo = location.pathname.split('/')[1] || location.hostname;
 const $ = id => document.getElementById(id);
-let files = [], index = 0, run = 0, playing = false;
+let files = [], sets = {photos: [], gifs: []}, mode = 'photos', index = 0, run = 0, playing = false, loads = 0;
 
-const kind = name => name.includes('_ET') ? 'Taken' : 'Downloaded';
+const kind = name => mode === 'gifs' ? 'Uploaded' : name.includes('_ET') ? 'Taken' : 'Downloaded';
+const names = list => list.map(f => f.name).join();
 
 function when(name) {
   const m = name.match(/(\d{4})-(\d\d)-(\d\d)_(\d\d)-(\d\d)/);
@@ -94,13 +101,17 @@ function renderList() {
   $('list').replaceChildren(...files.flatMap((file, i) => {
     const t = when(file.name);
     const button = document.createElement('button');
-    const img = new Image(), text = document.createElement('span'), small = document.createElement('small');
-    img.loading = 'lazy';
-    img.src = file.download_url;
-    img.alt = '';
-    small.textContent = kind(file.name);
+    const text = document.createElement('span'), small = document.createElement('small');
+    small.textContent = mode === 'gifs' ? `${Math.round(file.size / 1048576)} MB` : kind(file.name);
     text.append(t.time, small);
-    button.append(img, text);
+    if (mode === 'photos') {  // GIFs are big, so the list shows text only
+      const img = new Image();
+      img.loading = 'lazy';
+      img.src = file.download_url;
+      img.alt = '';
+      button.append(img);
+    }
+    button.append(text);
     button.onclick = () => { setPlaying(false); show(i); };
     if (t.day === day) return [button];
     day = t.day;
@@ -129,25 +140,61 @@ async function loop(mine) {
   }
 }
 
+function swapFiles(next) {
+  const viewing = (playing || index > 0) && files[index]?.name;  // otherwise follow the newest
+  files = next;
+  renderList();
+  show(files.findIndex(f => f.name === viewing));
+}
+
+function setMode(m) {
+  setPlaying(false);
+  mode = m;
+  index = 0;
+  files = sets[m];
+  document.querySelectorAll('.modes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === m));
+  $('play').disabled = m === 'gifs';
+  $('note').textContent = files.length ? `${files.length} ${m === 'gifs' ? 'GIFs' : 'images'}` : 'Nothing here yet';
+  renderList();
+  if (files.length) show(0);
+}
+
+// GIFs are saved by the workflow as assets on a release called "gifs"
+async function loadGifs() {
+  try {
+    const res = await fetch(`https://api.github.com/repos/${owner}/${repo}/releases/tags/gifs`);
+    if (!res.ok) return;  // none saved yet
+    const gifs = (await res.json()).assets
+      .filter(a => /\.gif$/i.test(a.name))
+      .map(a => ({name: a.name, size: a.size, download_url: a.browser_download_url}))
+      .sort((a, b) => b.name.localeCompare(a.name));
+    $('gifbtn').disabled = !gifs.length;
+    $('gifbtn').textContent = `GIFs (${gifs.length})`;
+    if (names(gifs) === names(sets.gifs)) return;
+    sets.gifs = gifs;
+    if (mode === 'gifs') swapFiles(gifs);
+  } catch (e) {}
+}
+
 async function load() {
+  if (loads++ % 3 === 0) loadGifs();  // the first time, then about every 15 minutes
   try {
     const res = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/images`);
     if (!res.ok) throw new Error(res.status);
     const next = (await res.json())
       .filter(f => /\.(jpe?g|png)$/i.test(f.name))
       .sort((a, b) => b.name.localeCompare(a.name));
-    $('note').textContent = next.length ? `${next.length} images` : 'No images yet';
-    const names = list => list.map(f => f.name).join();
-    if (!next.length || names(next) === names(files)) return;
-    const viewing = (playing || index > 0) && files[index]?.name;  // otherwise follow the newest
-    files = next;
-    renderList();
-    show(files.findIndex(f => f.name === viewing));
+    if (mode === 'photos') $('note').textContent = next.length ? `${next.length} images` : 'No images yet';
+    if (!next.length || names(next) === names(sets.photos)) return;
+    sets.photos = next;
+    if (mode === 'photos') swapFiles(next);
   } catch (e) {
     $('note').textContent = `Couldn’t load the images (error: ${e.message}). Check that the repo is public, then try again later.`;
   }
 }
 
+document.querySelectorAll('.modes button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+$('big').onerror = () => { if (mode === 'gifs') $('when').textContent += ' (couldn’t display here; click to download)'; };
 $('older').onclick = () => { setPlaying(false); show(index + 1); };
 $('newer').onclick = () => { setPlaying(false); show(index - 1); };
 $('play').onclick = () => setPlaying(!playing);
